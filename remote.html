@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e0f13">
+<title>Frame TV Remote</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --panel: #191b22;
+    --panel-hi: #21242e;
+    --edge: #2c303c;
+    --text: #e8eaf0;
+    --dim: #878ea3;
+    --accent: #4f8cff;
+    --good: #35c66b;
+    --warn: #e0a33e;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    display: flex; justify-content: center;
+    padding: 18px 14px 40px;
+    min-height: 100vh;
+  }
+  .remote { width: 100%; max-width: 380px; }
+
+  /* ---- status ---- */
+  .status {
+    background: var(--panel); border: 1px solid var(--edge);
+    border-radius: 14px; padding: 13px 15px; margin-bottom: 16px;
+  }
+  .status-top {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--dim); margin-bottom: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.on { background: var(--good); }
+  .dot.off { background: var(--warn); }
+  .title {
+    font-size: 14px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sub { font-size: 12px; color: var(--dim); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .bar { height: 3px; background: var(--edge); border-radius: 2px; margin-top: 9px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s linear; }
+
+  /* ---- buttons ---- */
+  button {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 12px;
+    padding: 13px 10px; cursor: pointer;
+    transition: background .12s, transform .06s;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none;
+  }
+  button:hover { background: var(--panel-hi); }
+  button:active { transform: scale(.95); background: var(--accent); border-color: var(--accent); }
+  button.flash { background: var(--accent); border-color: var(--accent); }
+  button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .row { display: grid; gap: 10px; margin-bottom: 10px; }
+  .row.three { grid-template-columns: repeat(3, 1fr); }
+  .row.four  { grid-template-columns: repeat(4, 1fr); }
+  .row.two   { grid-template-columns: repeat(2, 1fr); }
+
+  /* ---- dpad ---- */
+  .dpad {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 10px; margin: 16px 0;
+  }
+  .dpad button { aspect-ratio: 1; border-radius: 16px; }
+  .dpad .ok {
+    background: var(--accent); border-color: var(--accent);
+    font-weight: 650; font-size: 14px; letter-spacing: .04em;
+  }
+  .dpad .ok:hover { filter: brightness(1.12); }
+  .spacer { visibility: hidden; }
+
+  /* ---- play a url ---- */
+  .cast { display: flex; gap: 8px; margin-top: 16px; }
+  input[type=text] {
+    flex: 1; min-width: 0; font: inherit; color: var(--text);
+    background: var(--panel); border: 1px solid var(--edge);
+    border-radius: 12px; padding: 12px 13px;
+  }
+  input[type=text]::placeholder { color: var(--dim); }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .cast button { padding: 12px 18px; flex: none; font-weight: 600; }
+
+  /* ---- search ---- */
+  .kinds { display: flex; gap: 7px; margin-top: 9px; }
+  .kinds .kind {
+    flex: 1; padding: 7px 6px; font-size: 12px; border-radius: 9px;
+    color: var(--dim);
+  }
+  .kinds .kind.on { color: var(--text); border-color: var(--accent); }
+  #results { margin-top: 10px; }
+  #results:empty { display: none; }
+  .hit {
+    display: flex; gap: 10px; align-items: center; width: 100%;
+    text-align: left; padding: 8px; margin-bottom: 7px;
+    border-radius: 11px; justify-content: flex-start;
+  }
+  .hit img {
+    width: 68px; height: 38px; object-fit: cover; border-radius: 6px;
+    background: var(--edge); flex: none;
+  }
+  .hit .meta { min-width: 0; }
+  .hit .t {
+    font-size: 13px; font-weight: 550; line-height: 1.25;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .hit .c { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .searching { font-size: 12px; color: var(--dim); padding: 6px 2px; }
+
+  .label { font-size: 11px; color: var(--dim); text-transform: uppercase;
+           letter-spacing: .09em; margin: 20px 0 9px; }
+  .toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(80px);
+    background: var(--panel-hi); border: 1px solid var(--edge); color: var(--text);
+    padding: 10px 16px; border-radius: 999px; font-size: 13px;
+    transition: transform .22s ease; pointer-events: none; max-width: 90vw;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+  .toast.bad { border-color: var(--warn); color: var(--warn); }
+  .hint { text-align: center; font-size: 11px; color: var(--dim); margin-top: 18px; }
+  kbd {
+    background: var(--panel); border: 1px solid var(--edge); border-bottom-width: 2px;
+    border-radius: 5px; padding: 1px 5px; font-size: 10px; font-family: inherit;
+  }
+</style>
+</head>
+<body>
+<div class="remote">
+
+  <div class="status">
+    <div class="status-top"><span class="dot" id="dot"></span><span id="app">connecting…</span></div>
+    <div class="title" id="title">—</div>
+    <div class="sub" id="sub"></div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+
+  <div class="row four">
+    <button data-key="power" title="Power">
+      <svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/></svg>
+    </button>
+    <button id="art" title="Art Mode">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 14l4.5-4 3.5 3 4-4.5L21 14"/><circle cx="9" cy="8.5" r="1.2"/></svg>
+    </button>
+    <button data-key="home" title="Home">
+      <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>
+    </button>
+    <button data-key="back" title="Back">
+      <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6"/><path d="M3 11h11a6 6 0 0 1 0 12h-2"/></svg>
+    </button>
+  </div>
+
+  <div class="dpad">
+    <div class="spacer"></div>
+    <button data-key="up"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <div class="spacer"></div>
+
+    <button data-key="left"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button data-key="ok" class="ok">OK</button>
+    <button data-key="right"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+
+    <div class="spacer"></div>
+    <button data-key="down"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="spacer"></div>
+  </div>
+
+  <div class="label">Playback · YouTube</div>
+  <div class="row three">
+    <button data-lounge="prev" title="Previous">
+      <svg viewBox="0 0 24 24"><path d="M18 5v14L7 12z"/><path d="M5 5v14"/></svg>
+    </button>
+    <button id="pp" title="Play / pause">
+      <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+    </button>
+    <button data-lounge="next" title="Next">
+      <svg viewBox="0 0 24 24"><path d="M6 5v14l11-7z"/><path d="M19 5v14"/></svg>
+    </button>
+  </div>
+  <div class="row two">
+    <button data-lounge="back10" title="Back 10s">
+      <svg viewBox="0 0 24 24"><path d="M11 8 7 12l4 4"/><path d="M7 12h6a5 5 0 0 1 0 10"/></svg>
+    </button>
+    <button data-lounge="fwd30" title="Forward 30s">
+      <svg viewBox="0 0 24 24"><path d="M13 8l4 4-4 4"/><path d="M17 12h-6a5 5 0 0 0 0 10"/></svg>
+    </button>
+  </div>
+
+  <div class="label">Volume · TV</div>
+  <div class="row three">
+    <button data-key="voldown"><svg viewBox="0 0 24 24"><path d="M5 9v6"/><path d="M11 4 6 9H3v6h3l5 5z"/><path d="M16 12h5"/></svg></button>
+    <button data-key="mute"><svg viewBox="0 0 24 24"><path d="M11 4 6 9H3v6h3l5 5z"/><path d="M17 9l5 6M22 9l-5 6"/></svg></button>
+    <button data-key="volup"><svg viewBox="0 0 24 24"><path d="M11 4 6 9H3v6h3l5 5z"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
+  </div>
+
+  <div class="label">Find something</div>
+  <div class="cast">
+    <input type="text" id="url" placeholder="Search, or paste a link" autocomplete="off"
+           autocorrect="off" autocapitalize="off" spellcheck="false">
+    <button id="go">Go</button>
+  </div>
+  <div class="kinds">
+    <button class="kind on" data-kind="video">Videos</button>
+    <button class="kind" data-kind="channel">Channels</button>
+    <button class="kind" data-kind="playlist">Playlists</button>
+  </div>
+  <div id="results"></div>
+
+  <div class="label">Type on the TV</div>
+  <div class="cast">
+    <input type="text" id="tvtext" placeholder="Text for a focused TV field"
+           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <button id="send">Send</button>
+  </div>
+  <div class="hint" style="text-align:left;margin-top:7px">
+    Reaches the TV's system keyboard only. <b>Not YouTube</b> — it draws its own,
+    so use the search box above instead.
+  </div>
+
+  <div class="hint">
+    Keyboard: <kbd>↑↓←→</kbd> <kbd>enter</kbd> <kbd>esc</kbd> back · <kbd>space</kbd> play/pause
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let toastTimer;
+
+// The page is gated by the same shared secret as the API, so it arrives with
+// ?key= in its own URL. Carry that onto every request rather than making the
+// user paste it twice.
+const KEY = new URLSearchParams(location.search).get('key') || '';
+const withKey = path =>
+  KEY ? path + (path.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY)
+      : path;
+
+function toast(msg, bad) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('bad', !!bad);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+async function post(path, body) {
+  try {
+    const r = await fetch(withKey(path), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-TV-Key': KEY},
+      body: JSON.stringify(body)
+    });
+    const data = await r.json();
+    if (!data.ok) toast(data.error || 'failed', true);
+    return data;
+  } catch (e) {
+    toast('lost the server', true);
+    return {ok: false};
+  }
+}
+
+function flash(el) {
+  if (!el) return;
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 130);
+}
+
+const sendKey = (k, el) => { flash(el); return post('/api/key', {keys: [k]}); };
+
+// Play/pause goes through two OK presses rather than a Lounge command: it is
+// LAN-local, so the TV reacts immediately instead of after a round trip
+// through Google. It toggles, and it needs the player focused.
+function playPause(el) {
+  flash(el);
+  return post('/api/key', {keys: ['ok', 'ok']}).then(r => {
+    setTimeout(refresh, 900);
+    return r;
+  });
+}
+$('#pp').addEventListener('click', () => playPause($('#pp')));
+const sendLounge = (c, el) => { flash(el); return post('/api/lounge', {cmd: c}).then(r => { refresh(); return r; }); };
+
+document.querySelectorAll('[data-key]').forEach(b =>
+  b.addEventListener('click', () => sendKey(b.dataset.key, b)));
+document.querySelectorAll('[data-lounge]').forEach(b =>
+  b.addEventListener('click', () => sendLounge(b.dataset.lounge, b)));
+
+let kind = 'video';
+document.querySelectorAll('.kind').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.kind').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  kind = b.dataset.kind;
+  if ($('#url').value.trim()) go();
+}));
+
+$('#go').addEventListener('click', go);
+$('#url').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+
+const looksLikeLink = s => /^(https?:\/\/|www\.|youtu\.be\/)/i.test(s)
+                        || /^[A-Za-z0-9_-]{11}$/.test(s);
+
+async function go() {
+  const q = $('#url').value.trim();
+  if (!q) return;
+
+  if (looksLikeLink(q)) {
+    const r = await post('/api/play', {url: q});
+    if (r.ok) {
+      $('#url').value = ''; $('#results').innerHTML = '';
+      toast('Playing on the TV'); setTimeout(refresh, 1500);
+    }
+    return;
+  }
+
+  $('#results').innerHTML = '<div class="searching">Searching…</div>';
+  let data;
+  try {
+    data = await (await fetch(withKey('/api/search?kind=' + kind
+                              + '&q=' + encodeURIComponent(q)))).json();
+  } catch (e) { data = {ok: false, error: 'search failed'}; }
+
+  if (!data.ok) {
+    $('#results').innerHTML = '';
+    toast(data.error || 'search failed', true);
+    return;
+  }
+  render(data.results || []);
+}
+
+function render(results) {
+  const box = $('#results');
+  box.innerHTML = '';
+  if (!results.length) {
+    box.innerHTML = '<div class="searching">Nothing found.</div>';
+    return;
+  }
+  results.forEach(r => {
+    const b = document.createElement('button');
+    b.className = 'hit';
+    const img = document.createElement('img');
+    if (r.thumb) img.src = r.thumb;
+    img.alt = '';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = r.title;
+    const c = document.createElement('div');
+    c.className = 'c';
+    c.textContent = r.kind === 'channel' ? 'Channel · latest uploads'
+                  : r.kind === 'playlist' ? 'Playlist · ' + r.channel
+                  : r.channel;
+    meta.append(t, c);
+    b.append(img, meta);
+    b.addEventListener('click', async () => {
+      flash(b);
+      const res = await post('/api/playResult', {result: r});
+      if (res.ok) {
+        toast('Playing: ' + (res.label || r.title).slice(0, 40));
+        box.innerHTML = ''; $('#url').value = '';
+        setTimeout(refresh, 1500);
+      }
+    });
+    box.appendChild(b);
+  });
+}
+
+// Art Mode has its own channel on the TV, so it gets its own route rather
+// than pretending a power press will do it.
+$('#art').addEventListener('click', async () => {
+  flash($('#art'));
+  const r = await post('/api/art', {action: 'toggle'});
+  if (r.ok) toast('Art Mode ' + r.value);
+});
+
+$('#send').addEventListener('click', sendText);
+$('#tvtext').addEventListener('keydown', e => { if (e.key === 'Enter') sendText(); });
+
+async function sendText() {
+  const text = $('#tvtext').value;
+  if (!text) return;
+  const r = await post('/api/type', {text});
+  if (r.ok) { $('#tvtext').value = ''; toast('Sent to the TV'); }
+}
+
+const KEYMAP = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  Enter: 'ok', Escape: 'back', Backspace: 'back'
+};
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === ' ') { e.preventDefault(); playPause($('#pp')); return; }
+  const k = KEYMAP[e.key];
+  if (!k) return;
+  e.preventDefault();
+  sendKey(k, document.querySelector(`[data-key="${k}"]`));
+});
+
+const PLAY_ICON  = '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+
+function clock(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  const mm = h ? String(m).padStart(2, '0') : m;
+  return (h ? h + ':' : '') + mm + ':' + String(x).padStart(2, '0');
+}
+
+async function refresh() {
+  let s;
+  try {
+    s = await (await fetch(withKey('/api/status'))).json();
+  } catch (e) {
+    $('#dot').className = 'dot off';
+    $('#app').textContent = 'server unreachable';
+    return;
+  }
+  $('#dot').className = 'dot ' + (s.running ? 'on' : 'off');
+  $('#app').textContent = s.running ? (s.tv || 'TV') : 'YouTube is closed';
+  $('#title').textContent = s.title || (s.running ? 'Nothing playing' : '—');
+  $('#pp').innerHTML = s.state === 'playing' ? PAUSE_ICON : PLAY_ICON;
+
+  if (s.duration) {
+    $('#sub').textContent = clock(s.position) + ' / ' + clock(s.duration)
+                          + (s.state ? '  ·  ' + s.state : '');
+    $('#bar').style.width = (100 * s.position / s.duration).toFixed(1) + '%';
+  } else {
+    $('#sub').textContent = s.running ? '' : 'press Home, or play a link below';
+    $('#bar').style.width = '0';
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

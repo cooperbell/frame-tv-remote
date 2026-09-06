@@ -1,0 +1,7 @@
+.tv-state.json
+.tv-state.json.tmp
+.tv-agent.sock
+.tv-agent.log
+.serve.log
+__pycache__/
+LOCAL-NOTES.md
