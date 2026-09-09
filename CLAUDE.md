@@ -91,12 +91,16 @@ One *Get Contents of URL* action, added to Control Center via the Controls
 gallery:
 
 ```
-http://tv-pi.local:8765/api/art?action=toggle
+http://tv-pi.local:8765/api/art?action=toggle&key=<server_key>
 ```
 
 `GET /api/art` exists specifically for this — Shortcuts defaults to GET and
 building a POST body by hand on a phone is miserable. `?action=` takes
-`on`, `off`, `toggle`, or `status`.
+`on`, `off`, `toggle`, or `status`. The `&key=` is **required** (see the shared
+secret section); without it the Shortcut gets a 401 and looks silently dead.
+
+**This button only half works** — `off` and `toggle`-out-of-Art-Mode do, `on`
+does not. See the Art Mode warning below before spending time on it.
 
 ## How it works
 
@@ -349,15 +353,26 @@ effect — sending to an unfocused TV looks identical to success. Treat a
 successful send as "delivered to the TV", not "the text appeared". Prefer
 `search` wherever it applies; `type` is for text boxes outside YouTube.
 
-## Editing tv.py does not restart the agent
+## The agent outlives deploys — `serve` now recycles it
 
-The agent is a separate long-lived process. Killing and restarting `serve`
-leaves the **old** agent running with the old code, which shows up as new
-features failing in confusing ways (a fresh `/api/type` returned
-`KeyError: 'keys'` from a pre-patch agent). After editing, run:
+The agent is a separate long-lived process that survives both a file replace
+and a `systemctl restart`, so it keeps running the **old code** and the **old
+cached TV address**. `cmd_serve` therefore stops any existing agent on startup.
+
+This is not hypothetical. A stale agent spent two days sending key presses to
+the IP the TV had left when it moved from Wi-Fi to Ethernet, logging
+`OSError: [Errno 113] No route to host` where nobody looked, while
+`agent_call` still returned `{"ok": true}` — because a send that never reaches
+the TV is indistinguishable from one that does. Earlier it caused a fresh
+`/api/type` to fail with `KeyError: 'keys'` from a pre-patch agent.
+
+When debugging anything that "sends fine but does nothing", check the agent's
+age first:
 
 ```
-python3 tv.py agent stop
+python3 tv.py agent          # pid
+tail ~/tv-remote/.tv-agent.log
+python3 tv.py agent stop     # forces a fresh one on next use
 ```
 
 ## Command layout
@@ -395,14 +410,44 @@ Two consequences, both deliberate:
 
 ## Frame TV: Art Mode and the two power presses
 
-The Frame's power button does two things — a short press toggles Art Mode, a
-long press actually powers off — and the tool covers both, by different means.
+### Read this before touching Art Mode — 2026-09-06
 
-**`tv.py art on|off|toggle|status` does not touch the power button.** The Frame
-exposes a separate WebSocket channel, `com.samsung.art-app` on the same port
-8002, which takes `get_artmode_status` / `set_artmode_status` and reports back
-`art_mode_changed`. That is deterministic, unlike the short press, which the
-user describes as finnicky. Requests are wrapped oddly — a JSON string inside
+**Art Mode can be turned OFF remotely, but not ON.** Both routes were tested
+with the owner watching the screen, which is the only trustworthy oracle here.
+
+| | |
+|---|---|
+| `set_artmode_status` = `off` | **Works.** Confirmed visually. |
+| `set_artmode_status` = `on` | **No-op.** Returns `{}`, screen unchanged. |
+| `KEY_POWER` | **Exit key, not a toggle.** Takes Art Mode → home, and TV Plus → home. Never *enters* Art Mode. |
+| `get_artmode_status` | **Unreliable. Never read it.** Sticks on `"on"` while the screen shows normal mode. |
+
+The stale status field is the trap that cost the most time. The original toggle
+read it, then set the opposite — so it always concluded "on, therefore turn
+off", meaning it could exit Art Mode but never enter it. That is exactly how it
+looked broken. Both `cmd_art` and the HTTP route now toggle **statelessly**
+(send, never read); the read is gone but the underlying `on` command still does
+not work, so the button is only half functional.
+
+The desync is **not caused by our writes** — it was observed after a run that
+used only `KEY_POWER` and never touched the art API. It appears to happen
+whenever the TV leaves Art Mode by any means.
+
+The TV also **wedges** periodically: host present on the channel, reads stale,
+writes ignored in both directions. The owner's recovery is physical and
+non-obvious — spam the remote's power button ~20 times quickly, long-press to
+power off, then a single short press brings Art Mode back after a loading
+spinner. Nothing over the network reproduces this.
+
+**Recommendation: do not ship an Art Mode button on this hardware.** SmartThings
+exposes Frame art mode as a proper capability and is the only route likely to
+give a working one — see the deferred-ideas memory note.
+
+### The art channel
+
+The Frame exposes a separate WebSocket channel, `com.samsung.art-app` on the
+same port 8002, which takes `get_artmode_status` / `set_artmode_status` and
+reports back `art_mode_changed`. Requests are wrapped oddly — a JSON string inside
 `params.data` of a `ms.channel.emit` — and replies come back the same way, so
 `art_request` double-decodes. It opens its own short-lived connection rather
 than sharing the agent's remote-control socket; art commands are rare enough
@@ -430,6 +475,12 @@ the TV was being finnicky.
 **There is no way to keep the app loaded.** Tizen manages app lifecycle and
 exposes no pin-in-memory API on any channel here. The only way to load it is to
 enter Art Mode, which is the thing being requested anyway.
+
+### Never decide from a status read
+
+`cmd_art` and `/api/art` both toggle statelessly — they send and never read
+current state first. See the Art Mode warning above for why: the one field that
+would tell you goes stale and reports `"on"` indefinitely.
 
 ### CLI confirms, HTTP does not
 
@@ -459,8 +510,10 @@ works. With the user watching the TV, on 2026-09-04:
   TV stayed on. Long press is a behaviour of the *physical remote's firmware*;
   the TV does not re-derive it from a key held over the network. This is why
   `off --hold` "acts as a short press".
-- **Power keys do reach the TV**, so this is not a delivery problem: a short
-  `KEY_POWER` reliably toggles Art Mode on↔off.
+- **Power keys do reach the TV**, so this is not a delivery problem — but see
+  the Art Mode section: `KEY_POWER` is an *exit* key, not a toggle. An earlier
+  version of this file claimed it "reliably toggles Art Mode on↔off". That was
+  wrong, and was verified only against `get_artmode_status`, which lies.
 - **UPnP on 9197 has no power service** — only `RenderingControl`,
   `ConnectionManager`, `AVTransport`.
 

@@ -856,10 +856,12 @@ def cmd_art(args, state):
 
     target = args.action
     if target == "toggle":
-        current = art_status()
-        if current not in ("on", "off"):
-            sys.exit("Could not read Art Mode status, so won't guess a toggle.")
-        target = "off" if current == "on" else "on"
+        # Same reasoning as the HTTP route: never decide from a reading that
+        # can be stale. KEY_POWER toggles whatever the TV is actually doing.
+        art_toggle_via_power(settle=0)
+        print("Sent the power toggle. Art Mode status cannot be read back "
+              "reliably on this set, so check the screen.")
+        return
 
     try:
         art_request("set_artmode_status", want="art_mode_changed", value=target)
@@ -1924,33 +1926,34 @@ def make_handler(state, cache):
                     if action == "status":
                         return self._send(200, json.dumps({"ok": True,
                                                            "value": art_status()}))
-                    # Answer as soon as the command is away, and let the TV
-                    # catch up in the background. Confirming costs up to 20s
-                    # here, because switching Art Mode on has to wait for the
-                    # TV's art app to load -- fine for the CLI, wrong for a
-                    # Control Center button someone taps and walks away from.
-                    current = art_status(attempts=1)
-                    if action == "toggle":
-                        action = "off" if current == "on" else "on"
-
+                    # Toggle NEVER reads the current state first.
+                    # get_artmode_status on this TV goes stale and can sit on
+                    # "on" indefinitely while the screen is in TV mode. Deciding
+                    # the target from that reading meant the toggle always sent
+                    # "off", so it could turn Art Mode off but never on -- which
+                    # is exactly how it looked broken. KEY_POWER is the TV's own
+                    # toggle and needs no idea of the current state.
                     def apply(target):
                         try:
-                            art_request("set_artmode_status",
-                                        want="art_mode_changed", value=target)
+                            if target == "toggle":
+                                art_toggle_via_power(settle=0)
+                            else:
+                                art_request("set_artmode_status",
+                                            want="art_mode_changed",
+                                            value=target)
                         except ArtHostMissing:
-                            if target == "on":
-                                art_toggle_via_power()
+                            art_toggle_via_power(settle=0)
                         except Exception as exc:
                             print(f"art {target} failed: "
                                   f"{type(exc).__name__}: {exc}", flush=True)
-                        cache.art = target
+                        # Deliberately not caching a value here: we cannot read
+                        # back a trustworthy one.
                         cache.poke()
 
                     threading.Thread(target=apply, args=(action,),
                                      daemon=True).start()
-                    cache.art = action           # optimistic
                     return self._send(200, json.dumps(
-                        {"ok": True, "value": action, "pending": True}))
+                        {"ok": True, "action": action, "pending": True}))
                 except Exception as e:
                     return self._send(200, json.dumps({"ok": False,
                                                        "error": str(e)}))
@@ -2040,6 +2043,17 @@ def cmd_serve(args, state):
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     cache = StatusCache(state)
     cache.start()
+
+    # A deploy replaces tv.py and restarts the service, but the agent is a
+    # separate long-lived process that survives both -- so it keeps running the
+    # old code, and its cached TV address. That is how a stale agent spent two
+    # days sending key presses to an IP the TV had left.
+    try:
+        agent_call({"cmd": "stop"}, autostart=False)
+        print("stopped the previous session agent", flush=True)
+        time.sleep(1)
+    except (ConnectionError, OSError):
+        pass
 
     def keep_agent_warm():
         """Start the key agent now and stop it idling out while we serve.
